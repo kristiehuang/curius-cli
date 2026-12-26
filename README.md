@@ -11,6 +11,8 @@ which was reverse-engineered from the public Firefox add-on.
 - `curius` — the CLI (Python 3, standard library only). This is the real file.
 - `~/.local/bin/curius` — a **symlink** to this file, so it's callable on the
   PATH as just `curius`. Edit this file; the command picks up changes instantly.
+- `macos/` — a Chrome-only ⌘D Quick Action that saves the selected text as a
+  highlight. See [macos/README.md](macos/README.md).
 
 ## Setup (one time)
 
