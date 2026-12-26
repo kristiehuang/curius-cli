@@ -11,6 +11,10 @@ API contract (base https://curius.app, header Authorization: Bearer <jwt>):
   POST /api/links/url  {url}         -> existing saved link for a URL (or empty)
   POST /api/links      {link:{...}, highlight:{...}|null}  -> create a link
   POST /api/links/{id}/highlights  {highlight:{...}}       -> add a highlight
+  POST /trpc/comment.createPage          {linkId, text}      -> note on a page
+  POST /trpc/comment.upsertForHighlight  {highlightId, text} -> note on a highlight
+  POST /trpc/comment.update     {id, text, expected: old text}     -> edit a note
+  POST /trpc/bookmark.delete    {id}                               -> unsave a link
 
 Token: put your Curius JWT in ~/.config/curius/token (or env CURIUS_JWT).
 Get it from https://curius.app while logged in:
@@ -124,6 +128,75 @@ def set_to_read(link_id, value=True):
     api("POST", f"/api/links/{link_id}", {"toRead": value})
 
 
+def match_highlight(link, part):
+    """The one highlight on a link containing `part`, or exit."""
+    matches = [h for h in (link or {}).get("highlights", [])
+               if part.lower() in h["highlight"].lower()]
+    if len(matches) != 1:
+        sys.exit(f"{len(matches)} highlights match; need exactly 1. Nothing changed.")
+    return matches[0]
+
+
+def cmd_edit_note(args):
+    link = find_link(args.url)
+    if not link:
+        sys.exit("That page isn't saved.")
+    if args.highlight is not None:
+        note = match_highlight(link, args.highlight).get("comment")
+        notes = [note] if note else []
+    else:
+        notes = [c for c in link.get("comments") or []
+                 if c.get("userId") == link.get("userId") and not c.get("parentId")]
+    if args.id is not None:
+        notes = [n for n in notes if n["id"] == args.id]
+    if len(notes) != 1:
+        for n in notes:
+            print(f'  --id {n["id"]}: "{n["text"][:80]}"')
+        sys.exit(f"{len(notes)} notes found; need exactly 1. Nothing changed.")
+    api("POST", "/trpc/comment.update",
+        {"id": notes[0]["id"], "text": args.text, "expected": notes[0]["text"]})
+    print(f'Updated note. Old text: "{notes[0]["text"]}"')
+
+
+def cmd_unsave(args):
+    link = find_link(args.url)
+    if not link:
+        sys.exit("That page isn't saved.")
+    if not args.yes:
+        print(f'Unsave "{link.get("title")}" ({len(link.get("highlights") or [])} highlights)?'
+              " Its highlights and notes may be lost.")
+        try:
+            answer = input("[y/N] ")
+        except EOFError:
+            answer = ""
+        if answer.strip().lower() != "y":
+            sys.exit("Cancelled.")
+    api("POST", "/trpc/bookmark.delete", {"id": link["id"]})
+    print(f"Unsaved: {args.url}")
+
+
+def cmd_note(args):
+    """Add a note to a page, or to one of your highlights on it."""
+    link = find_link(args.url)
+    if args.highlight is None:
+        if not link:
+            save_link(args.url)
+            link = find_link(args.url)
+        if not link or not link.get("linkId"):
+            sys.exit("Couldn't find the page's linkId; note not added.")
+        api("POST", "/trpc/comment.createPage",
+            {"linkId": link["linkId"], "text": args.text})
+        print(f"Added page note: {args.url}")
+        return
+
+    match = match_highlight(link, args.highlight)
+    if match.get("comment") and not args.replace:
+        sys.exit("That highlight already has a note. Use --replace to overwrite it.")
+    api("POST", "/trpc/comment.upsertForHighlight",
+        {"highlightId": match["id"], "text": args.text})
+    print(f'Added note to highlight: "{match["highlight"][:80]}"')
+
+
 def cmd_whoami(args):
     user = api("GET", "/api/user")
     u = user.get("user", user) if isinstance(user, dict) else user
@@ -177,6 +250,25 @@ def main():
     s.add_argument("text", help="the highlighted text")
     s.add_argument("--title", "-t", help="page title (used only if link is new)")
     s.set_defaults(func=cmd_highlight)
+
+    s = sub.add_parser("note", help="add a note to a page or a highlight")
+    s.add_argument("url")
+    s.add_argument("text", help="the note")
+    s.add_argument("--highlight", "-H", help="attach to the highlight containing this text")
+    s.add_argument("--replace", action="store_true", help="overwrite a highlight's existing note")
+    s.set_defaults(func=cmd_note)
+
+    s = sub.add_parser("edit-note", help="change one of your notes")
+    s.add_argument("url")
+    s.add_argument("text", help="the new note")
+    s.add_argument("--highlight", "-H", help="edit the note on the highlight containing this text")
+    s.add_argument("--id", type=int, help="note id, if the page has several")
+    s.set_defaults(func=cmd_edit_note)
+
+    s = sub.add_parser("unsave", help="remove a saved link")
+    s.add_argument("url")
+    s.add_argument("--yes", "-y", action="store_true", help="don't ask for confirmation")
+    s.set_defaults(func=cmd_unsave)
 
     args = p.parse_args()
     try:

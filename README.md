@@ -27,6 +27,10 @@ Verify: `curius whoami`
 ```
 curius save  <url> [--title T] [--snippet S] [--highlight "text"]
 curius highlight <url> "the highlighted text" [--title T]
+curius note <url> "note on the whole page"
+curius note <url> "note" --highlight "part of the highlighted text" [--replace]
+curius edit-note <url> "new note" [--highlight "text"] [--id N]
+curius unsave <url> [--yes]
 curius whoami
 ```
 
@@ -43,6 +47,10 @@ Base `https://curius.app`, header `Authorization: Bearer <jwt>`:
 | Look up saved link | `POST /api/links/url` `{url}` |
 | Save a link        | `POST /api/links` `{link:{link,title,snippet}}` |
 | Add a highlight    | `POST /api/links/{id}/highlights` `{highlight:{highlightText,position}}` |
+| Note on a page     | `POST /trpc/comment.createPage` `{linkId,text}` |
+| Note on highlight  | `POST /trpc/comment.upsertForHighlight` `{highlightId,text}` |
+| Edit a note        | `POST /trpc/comment.update` `{id,text,expected}` |
+| Unsave a link      | `POST /trpc/bookmark.delete` `{id}` |
 
 Notes: the save body must be *minimal* — sending `doc`/`classify`/`highlight`
 as null makes the server reject with "A valid link object must be provided".
